@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0d0a1f">
+<title>Sector Command</title>
+<link rel="icon" href="data:,">
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
+<style>
+html,body{margin:0;height:100%;background:#0d0a1f;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;font-family:system-ui,sans-serif;color:#fff}
+#gl{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;display:block;touch-action:none}
+.ic{width:24px;height:24px;display:block;flex:none}.ic.xs{width:14px;height:14px}.ic.big{width:34px;height:34px}.ic.huge{width:110px;height:110px}
+b{font-weight:800;text-shadow:0 2px 0 #140c1c}
+.b{pointer-events:auto;cursor:pointer;color:#e8ecff;background:#262046;border:3px solid #140c1c;border-radius:10px;box-shadow:inset 0 3px 0 rgba(255,255,255,.14),0 3px 0 #140c1c;display:flex;align-items:center;justify-content:center;min-width:48px;min-height:48px;padding:0;-webkit-tap-highlight-color:transparent}
+.b:active{transform:translateY(2px)}.b.sm{min-width:40px;min-height:40px;border-radius:8px}.b.on{background:#4a3c10;border-color:#ffd23f;color:#ffd23f}
+#top{position:fixed;left:0;right:0;top:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 8px;padding-top:max(6px,env(safe-area-inset-top));background:rgba(18,13,38,.86);border-bottom:3px solid #140c1c;z-index:2}
+.stat{display:flex;align-items:center;gap:3px;font-size:17px;min-width:52px}.c-metal{color:#9fd4ff}.c-energy{color:#ffd23f}
+.tier{position:relative;display:flex;gap:3px;padding:4px 6px;background:#140c1c;border-radius:8px}.tier i{width:10px;height:18px;border-radius:3px;background:#3a3358}.tier i.on{background:#ffd23f;box-shadow:0 0 6px #ffd23f}
+#resbar{position:absolute;left:0;bottom:-4px;height:3px;background:#5ff2ff;border-radius:2px}
+.sp{flex:1}.intel{display:flex;align-items:center;gap:4px;padding:3px 7px;border-radius:8px;background:rgba(90,20,30,.7);color:#ffb0a0;min-height:30px}
+.intel .mx{display:flex;align-items:center;gap:1px;font-size:13px}.est .ic{width:22px;height:22px}
+#bottom{position:fixed;left:0;right:0;bottom:0;display:flex;flex-direction:column;gap:6px;padding:6px 8px;padding-bottom:max(8px,env(safe-area-inset-bottom));pointer-events:none;z-index:2}
+#gov,#cmds,#orders{display:flex;gap:6px;align-items:center;justify-content:center}
+#gov{background:rgba(18,13,38,.86);border:3px solid #140c1c;border-radius:12px;padding:5px;align-self:center;pointer-events:auto}
+.govic{color:#ffd23f;padding:0 4px}
+#cmds{gap:6px}
+.card{pointer-events:auto;cursor:pointer;position:relative;display:flex;align-items:center;gap:4px;padding:5px;min-width:0;min-height:52px;background:rgba(18,13,38,.9);border:3px solid #140c1c;border-radius:12px;box-shadow:0 3px 0 #140c1c;flex:1;max-width:190px}
+.card.sel{border-color:var(--c);box-shadow:0 0 0 2px var(--c),0 0 14px var(--c)}
+.badge{width:28px;height:28px;border-radius:50%;background:var(--c);color:#140c1c;font-weight:900;font-size:17px;display:flex;align-items:center;justify-content:center;border:3px solid #140c1c;flex:none}
+.card .oi{color:var(--c)}.card .n{font-size:18px;min-width:20px}.card .fl{color:var(--c)}
+.card .pr{min-width:34px;min-height:34px;flex:none;margin-left:auto;color:#6d6790}.card .pr.on{color:#ffd23f;border-color:#ffd23f;background:#4a3c10}
+#orders{display:none;background:rgba(18,13,38,.92);border:3px solid var(--c);border-radius:14px;padding:6px;align-self:center;pointer-events:auto}
+#orders.show{display:flex}#orders .on{border-color:var(--c);color:var(--c);background:#1d3346}
+.hint{display:flex;color:var(--c);opacity:.8;padding:0 2px;animation:bl 1.2s infinite}@keyframes bl{50%{opacity:.35}}
+body.land #bottom{flex-direction:row;flex-wrap:wrap;align-items:flex-end;justify-content:space-between}
+body.land #cmds{flex:1;justify-content:flex-end;max-width:640px}
+body.land #orders{position:absolute;bottom:calc(100% - 2px);right:8px}
+#toast{position:fixed;left:50%;top:30%;transform:translate(-50%,-50%);display:flex;align-items:center;gap:8px;padding:10px 16px;background:rgba(18,13,38,.9);border:3px solid #140c1c;border-radius:14px;opacity:0;pointer-events:none;z-index:3}
+#toast.go{animation:tst 2.2s}@keyframes tst{0%{opacity:0;transform:translate(-50%,-30%) scale(.8)}12%{opacity:1;transform:translate(-50%,-50%) scale(1.1)}80%{opacity:1}100%{opacity:0}}
+.tiert{font-size:34px;color:#ffd23f}.gold{color:#ffd23f}.red{color:#ff6a6a}
+#help,#over{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(8,5,20,.78);z-index:4;pointer-events:auto}
+#help.show,#over.show{display:flex}
+.hgrid{background:#1b1538;border:3px solid #ffd23f;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:12px;max-width:94vw;max-height:84vh;overflow:auto}
+.hrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center}.hrow .ic.big{color:#9fd4ff}.hrow .badge{width:26px;height:26px;font-size:14px}
+.hi{display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px 6px;background:#262046;border-radius:8px;font-weight:800;min-width:40px}.hi small{font-size:10px;opacity:.75;display:flex;gap:2px;text-transform:uppercase}
+.tri .ic.big{color:#fff}.gap{width:14px}
+.close{position:absolute;top:max(10px,env(safe-area-inset-top));right:10px}
+.overbox{display:flex;flex-direction:column;align-items:center;gap:14px;background:#1b1538;border:3px solid #ffd23f;border-radius:18px;padding:22px 30px}
+#overst{display:flex;gap:16px}#overst span{display:flex;align-items:center;gap:4px;font-size:20px}
+#replay{min-width:80px;min-height:64px;color:#ffd23f}
+</style>
+</head><body>
+<canvas id="gl"></canvas>
+<div id="top"></div>
+<div id="bottom"><div id="orders"></div><div id="gov"></div><div id="cmds"></div></div>
+<div id="toast"></div>
+<div id="help"></div>
+<div id="over"><div class="overbox"><div id="overic"></div><div id="overst"></div><button class="b" id="replay"></button></div></div>
+<script type="module" src="./js/main.js"></script>
+</body></html>
