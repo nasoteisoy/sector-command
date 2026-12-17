@@ -1,11 +1,11 @@
 // Sector Command — pure game simulation (no three.js). Fixed 20 Hz steps.
-export const MAP = 80, CELL = 4, N = 40, SQ2 = Math.SQRT2, STEP = 0.05, POPCAP = 70;
+export const MAP = 264, CELL = 6, N = 88, SQ2 = Math.SQRT2, STEP = 0.05, POPCAP = 90;
 export const UT = {
-  worker:  { hp: 45,  spd: 7.5, cost: [50, 0],    time: 5,  r: 0.8 },
-  trooper: { hp: 90,  spd: 6,   cost: [45, 25],   time: 6,  r: 0.8, dmg: 9,  rng: 9,  rof: 1.0, tier: 1 },
-  raider:  { hp: 75,  spd: 12,  cost: [50, 40],   time: 7,  r: 1.1, dmg: 8,  rng: 6,  rof: 0.8, tier: 1 },
-  mech:    { hp: 250, spd: 4.5, cost: [95, 85],   time: 10, r: 1.5, dmg: 16, rng: 10, rof: 1.3, tier: 2 },
-  siege:   { hp: 130, spd: 3.6, cost: [120, 130], time: 13, r: 1.4, dmg: 45, rng: 22, rof: 3.2, tier: 3, splash: 4 },
+  worker:  { hp: 45,  spd: 10,  cost: [50, 0],    time: 5,  r: 0.8 },
+  trooper: { hp: 90,  spd: 9,   cost: [45, 25],   time: 6,  r: 0.8, dmg: 9,  rng: 9,  rof: 1.0, tier: 1 },
+  raider:  { hp: 75,  spd: 17,  cost: [50, 40],   time: 7,  r: 1.1, dmg: 8,  rng: 6,  rof: 0.8, tier: 1 },
+  mech:    { hp: 250, spd: 7,   cost: [95, 85],   time: 10, r: 1.5, dmg: 16, rng: 10, rof: 1.3, tier: 2 },
+  siege:   { hp: 130, spd: 6,   cost: [120, 130], time: 13, r: 1.4, dmg: 45, rng: 22, rof: 3.2, tier: 3, splash: 4 },
 };
 export const BT = {
   hq:        { hp: 2400, r: 6,   cost: [0, 0],    bt: 1,  dmg: 8,  rng: 14, rof: 1.0 },
@@ -38,16 +38,23 @@ export const blocked = new Uint8Array(N * N);
 const ci = (x) => Math.max(0, Math.min(N - 1, Math.floor((x + MAP) / CELL)));
 export const cellIdx = (x, z) => ci(z) * N + ci(x);
 export const cellC = (i) => -MAP + (i + 0.5) * CELL;
-export const BLOBS = [[0, 17, 5], [0, -17, 5], [-62, 0, 3.5], [62, 0, 3.5]];
+// Big map layout in team-0 frame (u: from blue base toward red base, v: across). Everything is mirrored for fairness.
+const RIDGES = [[200, 6.5, [[0, 13], [110, 13], [-110, 13]]], [90, 6.5, [[45, 11], [-45, 11], [205, 16], [-205, 16]]]];
+const BL = [[0, 32, 10], [0, -32, 10], [-150, 62, 12], [-150, -62, 12], [-40, 112, 14], [-40, -112, 14], [-255, 130, 10], [-255, -130, 10], [-120, 240, 12], [-120, -240, 12], [-292, 78, 8], [-292, -78, 8]];
+const mir = (a) => [...a, ...a.map(([u, v, ...r]) => [-u, -v, ...r])];
+export const BLOBS = mir(BL);
+export const CRATERS = mir([[-110, 0, 16], [-185, 175, 12], [-30, -150, 11], [-268, -20, 8], [-60, 60, 9]]);
+export const LANDMARKS = mir([[-200, 30, 0], [-200, -30, 1], [-90, 64, 2], [-90, -64, 0], [0, 50, 1], [0, -50, 2], [-150, 62, 0], [-150, -62, 1]]);
+export const RIDGE_INFO = RIDGES;
 for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
   const x = cellC(i), z = cellC(j), u = (x - z) / SQ2, v = (x + z) / SQ2; let b = false;
   if (i === 0 || j === 0 || i === N - 1 || j === N - 1) b = true;
-  for (const s of [-1, 1]) if (Math.abs(u - s * 32) < 4.2) { const av = Math.abs(v); if (!(av < 8.5 || Math.abs(av - 50) < 6.5)) b = true; }
+  for (const [ru, hw, gaps] of RIDGES) for (const s of [-1, 1]) if (Math.abs(u - s * ru) < hw) { if (!gaps.some(([gv, gw]) => Math.abs(v - gv) < gw)) b = true; }
   for (const [bu, bv, r] of BLOBS) if (Math.hypot(u - bu, v - bv) < r) b = true;
   blocked[j * N + i] = b ? 1 : 0;
 }
 export const blockedAt = (x, z) => x < -MAP + 1 || z < -MAP + 1 || x > MAP - 1 || z > MAP - 1 || blocked[cellIdx(x, z)] === 1;
-const fcache = new Map();
+const fcache = new Map(); export const STAT = { fields: 0, steer: 0 };
 function freeCell(t) {
   if (!blocked[t]) return t;
   const ti = t % N, tj = (t / N) | 0;
@@ -59,7 +66,7 @@ function freeCell(t) {
 const NB = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [-1, -1, 1.414]];
 function field(t) {
   let f = fcache.get(t); if (f) { fcache.delete(t); fcache.set(t, f); return f; }
-  f = new Float32Array(N * N).fill(1e9); f[t] = 0;
+  f = new Float64Array(N * N).fill(1e9); f[t] = 0; STAT.fields++;
   const heap = [[0, t]];
   const push = (n) => { heap.push(n); let k = heap.length - 1; while (k > 0) { const p = (k - 1) >> 1; if (heap[p][0] <= heap[k][0]) break; [heap[p], heap[k]] = [heap[k], heap[p]]; k = p; } };
   const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let k = 0; for (;;) { const l = 2 * k + 1, r = l + 1; let m = k; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === k) break; [heap[m], heap[k]] = [heap[k], heap[m]]; k = m; } } return top; };
@@ -71,18 +78,19 @@ function field(t) {
       const nd = d + w; if (nd < f[n]) { f[n] = nd; push([nd, n]); }
     }
   }
-  if (fcache.size > 90) fcache.delete(fcache.keys().next().value);
+  if (fcache.size > 160) fcache.delete(fcache.keys().next().value);
   fcache.set(t, f); return f;
 }
 function los(x0, z0, x1, z1) {
-  const d = Math.hypot(x1 - x0, z1 - z0); if (d > 70) return false; const n = Math.ceil(d / 2);
+  const d = Math.hypot(x1 - x0, z1 - z0); if (d > 110) return false; const n = Math.ceil(d / 3);
   for (let k = 1; k < n; k++) { const f = k / n; if (blockedAt(x0 + (x1 - x0) * f, z0 + (z1 - z0) * f)) return false; }
   return true;
 }
 function steer(x, z, gx, gz) {
   const d = Math.hypot(gx - x, gz - z); if (d < 0.01) return [0, 0];
   if (los(x, z, gx, gz)) return [(gx - x) / d, (gz - z) / d];
-  const f = field(freeCell(cellIdx(gx, gz))); const c = cellIdx(x, z); const i = c % N, j = (c / N) | 0;
+  const gi = Math.min(N - 2, Math.max(1, Math.floor(ci(gx) / 3) * 3 + 1)), gj = Math.min(N - 2, Math.max(1, Math.floor(ci(gz) / 3) * 3 + 1));
+  const f = field(freeCell(d < 40 ? cellIdx(gx, gz) : gj * N + gi)); const c = cellIdx(x, z); STAT.steer++; const i = c % N, j = (c / N) | 0;
   let best = -1, bv = f[c];
   for (const [di, dj] of NB) { const ni = i + di, nj = j + dj; if (ni < 0 || nj < 0 || ni >= N || nj >= N) continue; const n = nj * N + ni; if (blocked[n]) continue; if (di && dj && (blocked[j * N + ni] || blocked[nj * N + i])) continue; if (f[n] < bv) { bv = f[n]; best = n; } }
   if (best < 0) return [(gx - x) / d, (gz - z) / d];
@@ -91,7 +99,10 @@ function steer(x, z, gx, gz) {
 }
 const angLerp = (a, b, k) => { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return a + d * k; };
 function moveToward(u, gx, gz, dt, spdMul = 1) {
-  const [dx, dz] = steer(u.x, u.z, gx, gz); if (!dx && !dz) return;
+  u.sT = (u.sT || 0) - dt;
+  if (u.sT <= 0 || !u.sd || Math.abs(u.sgx - gx) + Math.abs(u.sgz - gz) > 3) { u.sd = steer(u.x, u.z, gx, gz); u.sT = 0.2 + Math.random() * 0.1; u.sgx = gx; u.sgz = gz; }
+  const near = Math.hypot(gx - u.x, gz - u.z); let [dx, dz] = u.sd; if (near < 6) { dx = (gx - u.x) / (near || 1); dz = (gz - u.z) / (near || 1); }
+  if (!dx && !dz) return;
   const s = UT[u.type].spd * spdMul * dt; const nx = u.x + dx * s, nz = u.z + dz * s;
   if (!blockedAt(nx, nz)) { u.x = nx; u.z = nz; } else if (!blockedAt(nx, u.z)) u.x = nx; else if (!blockedAt(u.x, nz)) u.z = nz;
   u.face = angLerp(u.face, Math.atan2(dx, dz), 0.25); u.moving = true;
@@ -99,28 +110,31 @@ function moveToward(u, gx, gz, dt, spdMul = 1) {
 
 // ---------- setup ----------
 const PATCHES = [ // team-frame u,v
-  { k: 'home', type: 'metal', u: -79, v: 11, n: 5, amt: 500 }, { k: 'home', type: 'energy', u: -79, v: -11, n: 3, amt: 500 },
-  { k: 'nat', type: 'metal', u: -60, v: 40, n: 4, amt: 650 }, { k: 'nat', type: 'energy', u: -60, v: -40, n: 3, amt: 650 },
-  { k: 'out', type: 'metal', u: -16, v: 60, n: 4, amt: 750 }, { k: 'out', type: 'energy', u: -16, v: -60, n: 3, amt: 750 },
+  { k: 'home', type: 'metal', u: -309, v: 9, n: 5, amt: 600 }, { k: 'home', type: 'energy', u: -309, v: -9, n: 3, amt: 600 },
+  { k: 'nat', type: 'metal', u: -262, v: 62, n: 5, amt: 800 }, { k: 'nat', type: 'energy', u: -262, v: -62, n: 4, amt: 800 },
+  { k: 'fwd', type: 'metal', u: -168, v: 0, n: 4, amt: 900 },
+  { k: 'mid', type: 'metal', u: -150, v: 125, n: 4, amt: 900 }, { k: 'mid', type: 'energy', u: -150, v: -125, n: 4, amt: 900 },
+  { k: 'out', type: 'metal', u: -60, v: 232, n: 4, amt: 1000 }, { k: 'out', type: 'energy', u: -60, v: -232, n: 4, amt: 1000 },
+  { k: 'front', type: 'energy', u: -55, v: 0, n: 3, amt: 900 },
 ];
 export function newGame(opts = {}) {
   fcache.clear();
   const G = { t: 0, ents: [], nodes: [], patches: [], fx: [], shells: [], over: null, nid: 1, teams: [], intel: { mix: {}, def: 0 },
     stats: { mined: [0, 0], built: [0, 0], shots: [0, 0], dmg: [0, 0], kills: [0, 0], trained: [0, 0] }, opts };
   for (const team of [0, 1]) {
-    const T = { id: team, m: 300, e: 150, tier: 1, research: null, stance: 'boom', counterReq: null, govT: 0.5, cmdT: 0, brainT: 1, plan: null, planT: 0, hq: null,
+    const T = { id: team, m: 400, e: 200, tier: 1, research: null, stance: 'boom', counterReq: null, govT: 0.5, cmdT: 0, brainT: 1, plan: null, planT: 0, hq: null,
       ai: team === 1 || !!opts.autoPlayer, cmds: [0, 1, 2].map(i => ({ i, order: i === 2 ? 'counter' : 'hold', flag: null, prio: false, stage: 0, n: 0, cen: null, goal: null, seen: {} })) };
     G.teams.push(T);
     for (const p of PATCHES) addPatch(G, p.type, p.k, uv(team, p.u, p.v), p.n, p.amt, team);
   }
-  addPatch(G, 'rare', 'center', { x: 0, z: 0 }, 3, 1400, -1);
-  addPatch(G, 'rare', 'side', uv(0, 0, 36), 2, 1100, -1);
-  addPatch(G, 'rare', 'side', uv(0, 0, -36), 2, 1100, -1);
+  addPatch(G, 'rare', 'center', { x: 0, z: 0 }, 4, 1800, -1);
+  addPatch(G, 'rare', 'side', uv(0, 0, 170), 3, 1400, -1);
+  addPatch(G, 'rare', 'side', uv(0, 0, -170), 3, 1400, -1);
   for (const team of [0, 1]) {
-    const T = G.teams[team]; const p = uv(team, -88, 0);
+    const T = G.teams[team]; const p = uv(team, -320, 0);
     const hq = spawnBld(G, team, 'hq', p.x, p.z, true); T.hq = hq;
     for (let k = 0; k < 5; k++) { const a = k * 1.25; spawnUnit(G, team, 'worker', p.x + Math.cos(a) * 8, p.z + Math.sin(a) * 8); }
-    for (let k = 0; k < 2; k++) { const q = uv(team, -78, (k - 0.5) * 4); spawnUnit(G, team, 'trooper', q.x, q.z, k); }
+    for (let k = 0; k < 2; k++) { const q = uv(team, -306, (k - 0.5) * 4); spawnUnit(G, team, 'trooper', q.x, q.z, k); }
   }
   if (opts.enemyPlan) G.teams[1].forcePlan = opts.enemyPlan;
   return G;
@@ -188,9 +202,8 @@ function acquire(G, u, sight) {
 }
 function unitCombat(G, u, dt) {
   const S = UT[u.type]; u.cd -= dt; u.rt -= dt; u.moving = false;
-  if (u.rt <= 0) { u.rt = 0.35 + Math.random() * 0.1; u.tgt = u.retreat ? null : acquire(G, u, S.rng + 8); }
-  const hq = G.teams[u.team].hq;
-  if (hq && !hq.dead && dist(u, hq) < 18) u.hp = Math.min(u.max, u.hp + (u.retreat ? 9 : 3) * dt);
+  if (u.rt <= 0) { u.rt = 0.35 + Math.random() * 0.1; u.tgt = u.retreat ? null : acquire(G, u, S.rng + 8); const rb = repairAt(G, u); u.nearRep = !!rb && dist(u, rb) < rb.r + 10; }
+  if (u.nearRep) u.hp = Math.min(u.max, u.hp + (u.retreat ? 9 : 3) * dt);
   let t = u.tgt && !u.tgt.dead ? u.tgt : null;
   if (t) {
     const d = dist(u, t) - (t.kind === 'bld' ? t.r : 0);
@@ -199,6 +212,8 @@ function unitCombat(G, u, dt) {
   }
   if (u.goal && dist(u, u.goal) > 1.5) moveToward(u, u.goal.x, u.goal.z, dt, u.retreat ? 1.15 : 1);
 }
+const REPAIR = { hq: 1, factory: 1, bunker: 1, turret: 1 };
+function repairAt(G, u) { let best = null, bd = 1e9; for (const e of G.ents) if (e.kind === 'bld' && e.team === u.team && e.done && !e.dead && REPAIR[e.type]) { const d = dist(u, e); if (d < bd) { bd = d; best = e; } } return best; }
 function nearestDrop(G, u) {
   let best = null, bd = 1e9;
   for (const e of G.ents) if (e.kind === 'bld' && e.team === u.team && e.done && !e.dead && (e.type === 'hq' || e.type === 'extractor')) { const d = dist(u, e); if (d < bd) { bd = d; best = e; } }
@@ -260,7 +275,18 @@ export function assignCmd(G, T) {
 }
 
 // ---------- governor (base & economy AI) ----------
-const DEF_SPOTS = [[-40, 0], [-74, 0], [-40, 48], [-40, -48], [-66, 26], [-66, -26], [-58, 40], [-58, -40]];
+const DEF_SPOTS = [[-212, 0], [-298, 0], [-212, 110], [-212, -110], [-250, 62], [-250, -62], [-180, 0], [-160, 125], [-160, -125]];
+function defSpot(G, T) {
+  const defs = G.ents.filter(e => e.kind === 'bld' && e.team === T.id && !e.dead && BT[e.type].dmg && e.type !== 'hq'); const pts = [];
+  if (T.stance !== 'turtle') pts.push(uv(T.id, -298, 0));
+  else {
+    const ex = G.ents.filter(e => e.kind === 'bld' && e.team === T.id && !e.dead && e.type === 'extractor' && toUV(T.id, e.x, e.z).u > -290);
+    DEF_SPOTS.forEach((d, k) => { pts.push(uv(T.id, d[0], d[1])); if (ex[k]) pts.push({ x: ex[k].x, z: ex[k].z }); }); for (const e of ex.slice(DEF_SPOTS.length)) pts.push({ x: e.x, z: e.z });
+  }
+  const cnt = (p) => defs.filter(d => Math.hypot(d.x - p.x, d.z - p.z) < 14).length;
+  for (const lvl of [0, 1]) for (const p of pts) if (cnt(p) <= lvl) return p;
+  return pts[0];
+}
 function findSpot(G, type, cx, cz, rMin, rMax) {
   const r = BT[type].r;
   for (let k = 0; k < 50; k++) {
@@ -277,11 +303,11 @@ function findSpot(G, type, cx, cz, rMin, rMax) {
   return null;
 }
 function served(G, team, n) { for (const e of G.ents) if (e.kind === 'bld' && e.team === team && !e.dead && (e.type === 'hq' || e.type === 'extractor') && Math.hypot(e.x - n.x, e.z - n.z) < 20) return e; return null; }
-const EXP_ORDER = ['home', 'nat', 'out', 'side', 'center'];
+const EXP_ORDER = ['home', 'nat', 'fwd', 'mid', 'out', 'front', 'side', 'center'];
 function nextExtractorSpot(G, T) {
   const hq = T.hq;
   const cands = G.patches.filter(p => p.nodes.some(n => !n.dead) && (p.home === T.id || p.home === -1) && !served(G, T.id, p.nodes.find(n => !n.dead) || p))
-    .filter(p => !G.ents.some(e => e.kind === 'bld' && e.team !== T.id && !e.dead && Math.hypot(e.x - p.x, e.z - p.z) < 16))
+    .filter(p => !G.ents.some(e => e.kind === 'bld' && e.team !== T.id && !e.dead && Math.hypot(e.x - p.x, e.z - p.z) < 30))
     .sort((a, b) => (EXP_ORDER.indexOf(a.k) - EXP_ORDER.indexOf(b.k)) * 100 + Math.hypot(a.x - hq.x, a.z - hq.z) - Math.hypot(b.x - hq.x, b.z - hq.z));
   for (const p of cands) {
     const toHq = Math.atan2(hq.z - p.z, hq.x - p.x);
@@ -295,10 +321,7 @@ function tryBuild(G, T, type, my) {
   const B = BT[type]; if (B.tier && T.tier < B.tier) return 'skip'; if (!canPay(T, B.cost)) return 'wait';
   const hq = T.hq; let s = null;
   if (type === 'extractor') s = nextExtractorSpot(G, T);
-  else if (type === 'bunker' || type === 'turret') {
-    const k = my.def % DEF_SPOTS.length; const sp = T.stance === 'turtle' ? DEF_SPOTS[k] : DEF_SPOTS[(k + 1) % 2 === 0 ? 1 : 1]; const p = uv(T.id, sp[0], sp[1]);
-    s = findSpot(G, type, p.x, p.z, 0, 6);
-  } else { const back = uv(T.id, -94, 0); const mid = { x: (hq.x * 2 + back.x) / 3, z: (hq.z * 2 + back.z) / 3 }; s = findSpot(G, type, mid.x, mid.z, 10, 24); }
+  else if (type === 'bunker' || type === 'turret') { const p = defSpot(G, T); s = p && findSpot(G, type, p.x, p.z, 2, 9); } else { const back = uv(T.id, -336, 0); const mid = { x: (hq.x * 2 + back.x) / 3, z: (hq.z * 2 + back.z) / 3 }; s = findSpot(G, type, mid.x, mid.z, 10, 24); }
   if (!s) return 'skip';
   pay(T, B.cost); spawnBld(G, T.id, type, s.x, s.z, false); return 'ok';
 }
@@ -328,15 +351,18 @@ function govTick(G, T) {
     if (want) { if (canPay(T, c)) { pay(T, c); T.research = { to: T.tier + 1, t: 0, dur: c[2] }; } else if (S === 'tech') saving = true; }
   }
   // workers
-  const wantW = { boom: 32, turtle: 18, tech: 20, war: 16 }[S];
+  const wantW = { boom: 32, turtle: 18, tech: 20, war: 16 }[S] + (T.ai ? 4 : 0);
   if (W.length + hq.queue.length < wantW && hq.queue.length < 2 && pop + queued < POPCAP && !(saving && W.length >= 12) && canPay(T, UT.worker.cost)) { pay(T, UT.worker.cost); hq.queue.push('worker'); }
   // buildings
-  if (pending.length < 2) {
+  const capW = G.nodes.reduce((a, n) => a + (!n.dead && served(G, me, n) ? (n.type === 'rare' ? 4 : 3) : 0), 0);
+  let expanded = false;
+  if (pending.length < 2 && W.length + 2 > capW && !pending.some(b => b.type === 'extractor') && !saving) { const r = tryBuild(G, T, 'extractor', my); expanded = r === 'ok' || r === 'wait'; }
+  if (pending.length < 2 && !expanded) {
     const L = {
-      boom: [['extractor', 2], ['factory', 1], ['extractor', 4], ['lab', 1, W.length >= 16], ['extractor', 6], ['factory', 2, W.length >= 24], ['bunker', 1]],
-      turtle: [['bunker', 2], ['factory', 1], ['extractor', 1], ['lab', 1], ['bunker', 4], ['turret', 3], ['extractor', 2], ['turret', 6], ['bunker', 6], ['factory', 2]],
-      tech: [['lab', 1], ['extractor', 2], ['factory', 1], ['turret', 1], ['factory', 2, T.tier >= 2]],
-      war: [['factory', 2], ['extractor', 2], ['factory', 3], ['lab', 1], ['factory', 4, T.tier >= 2], ['extractor', 3]],
+      boom: [['extractor', 2], ['factory', 1], ['extractor', 4], ['lab', 1, W.length >= 16], ['extractor', 6], ['factory', 2, W.length >= 24], ['extractor', 9], ['bunker', 1]],
+      turtle: [['bunker', 2], ['factory', 1], ['extractor', 2], ['lab', 1], ['bunker', 4], ['turret', 4], ['extractor', 4], ['turret', 8], ['bunker', 8], ['factory', 2], ['extractor', 5]],
+      tech: [['lab', 1], ['extractor', 2], ['factory', 1], ['turret', 1], ['factory', 2, T.tier >= 2], ['extractor', 3]],
+      war: [['factory', 2], ['extractor', 2], ['factory', 3], ['lab', 1], ['factory', 4, T.tier >= 2], ['extractor', 4]],
     }[S];
     const have = { extractor: my.ext, factory: my.fac, bunker: my.bunk, turret: my.tur, lab: my.lab };
     for (const [ty, n, cond] of L) {
@@ -374,13 +400,13 @@ function govTick(G, T) {
 }
 
 // ---------- commanders ----------
-export function holdPoint(team, i) { const p = [[-40, 0], [-40, 48], [-40, -48]][i]; return uv(team, p[0], p[1]); }
+export function holdPoint(team, i) { const p = [[-214, 0], [-214, 110], [-214, -110]][i]; return uv(team, p[0], p[1]); }
 function centroid(a) { let x = 0, z = 0; for (const u of a) { x += u.x; z += u.z; } return { x: x / a.length, z: z / a.length }; }
 function seenEnemies(G, me) {
   const mineE = G.ents.filter(e => e.team === me && !e.dead); const mix = {}; let def = 0;
   for (const e of G.ents) {
     if (e.team === me || e.dead) continue; if (e.kind === 'bld' && !BT[e.type].dmg) continue;
-    let vis = false; for (const m of mineE) if (Math.abs(m.x - e.x) < 28 && Math.abs(m.z - e.z) < 28) { vis = true; break; }
+    let vis = false; for (const m of mineE) if (Math.abs(m.x - e.x) < 34 && Math.abs(m.z - e.z) < 34) { vis = true; break; }
     if (!vis) continue; if (e.kind === 'bld') def++; else if (e.type !== 'worker') mix[e.type] = (mix[e.type] || 0) + 1;
   }
   return { mix, def };
@@ -391,40 +417,45 @@ function cmdTick(G, T, c, seen) {
   for (const u of units) {
     if (!u.retreat && u.hp < u.max * 0.35) { u.retreat = true; u.tgt = null; }
     if (u.retreat && u.hp >= u.max * 0.9) u.retreat = false;
-    if (u.retreat) { const a = u.id * 2.4; u.goal = { x: hq.x + Math.cos(a) * 9, z: hq.z + Math.sin(a) * 9 }; u.anchor = null; }
+    if (u.retreat) { const rb = repairAt(G, u) || hq; const a = u.id * 2.4, rr = rb.r + 4; u.goal = { x: rb.x + Math.cos(a) * rr, z: rb.z + Math.sin(a) * rr }; u.anchor = null; }
   }
   c.n = units.length; const act = units.filter(u => !u.retreat);
   if (!act.length) { c.stage = 0; c.cen = null; c.goal = c.flag || holdPoint(me, c.i); return; }
   const cen = centroid(act); const cu = toUV(me, cen.x, cen.z).u;
   let goal, anchor = null, leash = 0, prefW = false;
   const eb = (pred) => G.ents.filter(e => e.kind === 'bld' && e.team === foe.id && !e.dead && pred(e));
-  if (c.order === 'hold') { goal = c.flag || holdPoint(me, c.i); anchor = goal; leash = 22; }
-  else if (c.order === 'rush') { goal = c.flag || { x: ehq.x, z: ehq.z }; prefW = true; }
+  if (c.order === 'hold') { goal = c.flag || holdPoint(me, c.i); anchor = goal; leash = 32; }
+  else if (c.order === 'rush') {
+    const rally = holdPoint(me, 0);
+    if (c.stage === 0) { goal = rally; if (act.length >= 4 && dist(cen, rally) < 30 || c.flag && act.length >= 3) c.stage = 1; }
+    if (c.stage === 1) { if (act.length < 2) { c.stage = 0; goal = rally; } else goal = c.flag || { x: ehq.x, z: ehq.z }; }
+    prefW = true;
+  }
   else if (c.order === 'raid') {
     let tgt = c.flag;
     if (!tgt) {
       const defs = eb(e => BT[e.type].dmg && e.type !== 'hq');
-      const exts = eb(e => e.type === 'extractor' && !defs.some(d => dist(d, e) < 13)).sort((a, b) => dist(b, ehq) - dist(a, ehq));
+      const exts = eb(e => e.type === 'extractor' && !defs.some(d => dist(d, e) < 16)).sort((a, b) => dist(b, ehq) - dist(a, ehq));
       if (exts.length) tgt = exts[0];
       else { const ws = G.ents.filter(e => e.kind === 'unit' && e.team === foe.id && e.type === 'worker' && !e.dead).sort((a, b) => dist(b, ehq) - dist(a, ehq)); tgt = ws[0] || ehq; }
       tgt = { x: tgt.x, z: tgt.z };
     }
-    const tv = toUV(me, tgt.x, tgt.z); const s = Math.abs(tv.v) > 6 ? Math.sign(tv.v) : (c.i === 2 ? -1 : 1);
-    const wps = [[-32, 50 * s], [32, 50 * s]].filter(([wu]) => cu < wu - 3 && (wu < 0 || tv.u > 28));
+    const tv = toUV(me, tgt.x, tgt.z); const s = Math.abs(tv.v) > 20 ? Math.sign(tv.v) : (c.i === 2 ? -1 : 1);
+    const wps = [[-200, 110 * s], [-90, 205 * s], [90, 205 * s], [200, 110 * s]].filter(([wu]) => cu < wu - 6 && tv.u > wu + 6);
     goal = wps.length ? uv(me, wps[0][0], wps[0][1]) : tgt; prefW = true;
   } else if (c.order === 'push') {
-    const rally = uv(me, -48, 0); const need = c.flag ? 4 : (T.tier >= 3 ? 8 : 6);
-    if (c.stage === 0) { goal = rally; if (act.length >= need && dist(cen, rally) < 14) c.stage = 1; }
+    const rally = uv(me, -225, 0); const need = c.flag ? 4 : (T.tier >= 3 ? 8 : 6);
+    if (c.stage === 0) { goal = rally; if (act.length >= need && dist(cen, rally) < 26) c.stage = 1; }
     if (c.stage === 1) {
       if (act.length < Math.max(3, need * 0.4)) { c.stage = 0; goal = rally; }
       else if (c.flag) goal = c.flag;
-      else { const defs = eb(e => BT[e.type].dmg && e.type !== 'hq').sort((a, b) => dist(a, cen) - dist(b, cen)); const t = defs[0] && dist(defs[0], ehq) < dist(cen, ehq) + 10 ? defs[0] : ehq; goal = { x: t.x, z: t.z }; }
+      else { const defs = eb(e => BT[e.type].dmg && e.type !== 'hq').sort((a, b) => dist(a, cen) - dist(b, cen)); const t = defs[0] && dist(defs[0], cen) < 70 ? defs[0] : ehq; goal = { x: t.x, z: t.z }; }
     }
   } else { // counter
     let best = null, bn = 0; for (const k in seen.mix) if (seen.mix[k] > bn) { bn = seen.mix[k]; best = k; }
     T.counterReq = best ? COUNTER[best] : (seen.def >= 3 && T.tier >= 3 ? 'siege' : T.counterReq);
-    const threats = G.ents.filter(e => e.kind === 'unit' && e.team === foe.id && !e.dead && e.type !== 'worker' && toUV(me, e.x, e.z).u < -8).sort((a, b) => dist(a, hq) - dist(b, hq));
-    if (threats.length) goal = { x: threats[0].x, z: threats[0].z }; else { goal = c.flag || holdPoint(me, 0); anchor = goal; leash = 26; }
+    const threats = G.ents.filter(e => e.kind === 'unit' && e.team === foe.id && !e.dead && e.type !== 'worker' && toUV(me, e.x, e.z).u < -110).sort((a, b) => dist(a, hq) - dist(b, hq));
+    if (threats.length) goal = { x: threats[0].x, z: threats[0].z }; else { goal = c.flag || holdPoint(me, 0); anchor = goal; leash = 40; }
   }
   c.goal = goal; c.cen = cen;
   act.forEach((u, k) => { const a = k * 2.4, r = 1.7 * Math.sqrt(k); u.goal = { x: goal.x + Math.cos(a) * r, z: goal.z + Math.sin(a) * r }; u.anchor = anchor; u.leash = leash; u.prefW = prefW; });
@@ -445,12 +476,14 @@ function brainTick(G, T) {
   const age = G.t - T.planT, my = pow(G, T.id), fp = pow(G, foe.id);
   const wk = (t) => G.ents.filter(e => e.team === t && !e.dead && e.type === 'worker').length;
   const P = PLANS[T.plan]; let s = P.s, c = [...P.c];
-  if (T.plan === 'rush' && age > 120) { s = 'war'; c = ['push', 'raid', 'counter']; }
-  if (T.plan === 'boom' && age > 150) { s = 'war'; c = ['push', 'raid', 'counter']; }
+  if (T.plan === 'rush' && age > 200) { s = 'war'; c = ['push', 'raid', 'counter']; }
+  if (T.plan === 'boom' && age > 240) { s = 'war'; c = ['push', 'raid', 'counter']; }
   if (T.plan === 'turtle' && T.tier >= 3) { s = 'war'; c = ['push', 'push', 'hold']; }
   if (T.plan === 'tech' && T.tier >= 2) { s = 'war'; c = ['push', 'counter', 'hold']; }
   if (fp > my * 1.5 + 3) { s = T.tier >= 2 ? 'turtle' : 'war'; c = ['hold', 'hold', 'counter']; }
   else if (my > fp * 1.4 && my >= 10) { s = 'war'; c = ['push', 'push', 'counter']; }
+  const exc = (t) => G.ents.filter(e => e.team === t && !e.dead && e.type === 'extractor').length;
+  if (exc(T.id) < exc(foe.id) - 2 && my >= fp * 0.8 && s !== 'turtle') s = 'boom';
   if (wk(foe.id) > wk(T.id) + 6 && c[1] !== 'push') c[1] = 'raid';
   setOrders(T, s, c);
 }

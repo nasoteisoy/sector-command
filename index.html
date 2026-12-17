@@ -47,14 +47,17 @@ body.land #orders{position:absolute;bottom:calc(100% - 2px);right:8px}
 .close{position:absolute;top:max(10px,env(safe-area-inset-top));right:10px}
 .overbox{display:flex;flex-direction:column;align-items:center;gap:14px;background:#1b1538;border:3px solid #ffd23f;border-radius:18px;padding:22px 30px}
 #overst{display:flex;gap:16px}#overst span{display:flex;align-items:center;gap:4px;font-size:20px}
+#mini{position:fixed;right:8px;top:60px;width:112px;height:112px;border:3px solid #140c1c;border-radius:10px;background:#15102a;box-shadow:0 3px 0 #140c1c;z-index:2;touch-action:none;pointer-events:auto;cursor:crosshair}
+@media (max-width:480px){#top{gap:4px;padding-left:6px;padding-right:6px}.b.sm{min-width:36px;min-height:36px}.stat{min-width:44px;font-size:15px}.stat .ic{width:20px;height:20px}}
 #replay{min-width:80px;min-height:64px;color:#ffd23f}
 </style>
 </head><body>
 <canvas id="gl"></canvas>
 <div id="top"></div>
 <div id="bottom"><div id="orders"></div><div id="gov"></div><div id="cmds"></div></div>
+<canvas id="mini"></canvas>
 <div id="toast"></div>
 <div id="help"></div>
 <div id="over"><div class="overbox"><div id="overic"></div><div id="overst"></div><button class="b" id="replay"></button></div></div>
-<script type="module" src="./js/main.js"></script>
+<script type="module" src="./js/main.js?v=2"></script>
 </body></html>
